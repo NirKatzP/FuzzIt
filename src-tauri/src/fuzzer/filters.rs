@@ -10,6 +10,9 @@ pub struct FilterConfig {
     pub exclude_size: Vec<u64>,
     pub exclude_words: Vec<u64>,
     pub exclude_lines: Vec<u64>,
+    /// Hide results that carry an error (timeout, refused connection, ...).
+    #[serde(default)]
+    pub hide_errors: bool,
 }
 
 impl FilterConfig {
@@ -19,6 +22,9 @@ impl FilterConfig {
     /// the frontend from ever having to hold (or re-render) thousands of
     /// rows the user has already said they don't want to see.
     pub fn matches(&self, r: &FuzzResult) -> bool {
+        if self.hide_errors && r.error.is_some() {
+            return false;
+        }
         if !self.include_status.is_empty() && !self.include_status.contains(&r.status) {
             return false;
         }
@@ -35,5 +41,35 @@ impl FilterConfig {
             return false;
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn result(status: u16, error: Option<&str>) -> FuzzResult {
+        FuzzResult {
+            word: "w".into(),
+            url: "http://127.0.0.1/w".into(),
+            status,
+            size: 0,
+            words: 0,
+            lines: 0,
+            duration_ms: 0,
+            error: error.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn hide_errors_drops_only_failed_requests() {
+        let filters = FilterConfig { hide_errors: true, ..Default::default() };
+        assert!(filters.matches(&result(200, None)));
+        assert!(filters.matches(&result(500, None)));
+        assert!(!filters.matches(&result(0, Some("Connection failed"))));
+        assert!(!filters.matches(&result(200, Some("Response body could not be read"))));
+
+        // Off by default, so failures stay visible unless asked otherwise.
+        assert!(FilterConfig::default().matches(&result(0, Some("Connection failed"))));
     }
 }

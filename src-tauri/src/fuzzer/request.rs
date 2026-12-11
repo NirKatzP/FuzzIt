@@ -24,6 +24,61 @@ pub struct FuzzConfig {
     pub rate_per_minute: u32,
 }
 
+/// Checks the target URL once, before any request goes out. Without this a
+/// URL missing its scheme ("example.com/FUZZ") fails every single request
+/// with the same "relative URL without a base" error, filling the table with
+/// identical error rows instead of saying once what's wrong. The messages are
+/// shown as-is in the (Hebrew) UI.
+pub fn validate_target(config: &FuzzConfig) -> Result<(), String> {
+    const EXAMPLE: &str = "https://example.com/FUZZ";
+    let url = config.url.trim();
+    if url.is_empty() {
+        return Err(format!("לא הוזנה כתובת יעד. לדוגמה: {EXAMPLE}"));
+    }
+    let needs_scheme = || format!("הכתובת חייבת להתחיל ב-http:// או ב-https://. לדוגמה: {EXAMPLE}");
+    if !url.contains("://") {
+        return Err(needs_scheme());
+    }
+    match reqwest::Url::parse(&url.replace(FUZZ_KEYWORD, "fuzzit")) {
+        Ok(parsed) if matches!(parsed.scheme(), "http" | "https") && parsed.has_host() => Ok(()),
+        Ok(_) => Err(needs_scheme()),
+        Err(e) => Err(format!("כתובת היעד לא תקינה ({e}).")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config(url: &str) -> FuzzConfig {
+        serde_json::from_value(serde_json::json!({
+            "url": url, "method": "GET", "headers": {}, "body": null,
+            "concurrency": 1, "timeout_ms": 1000, "follow_redirects": false, "delay_ms": 0,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn accepts_http_and_https_targets() {
+        for url in [
+            "https://example.com/FUZZ",
+            "http://127.0.0.1:8080/FUZZ",
+            "https://FUZZ.example.com/",
+            "  https://example.com/?q=FUZZ  ",
+        ] {
+            assert_eq!(validate_target(&config(url)), Ok(()), "{url}");
+        }
+    }
+
+    #[test]
+    fn rejects_targets_that_would_fail_every_request() {
+        for url in ["", "   ", "example.com/FUZZ", "/FUZZ", "ftp://example.com/FUZZ", "https://", "http://exa mple.com/"] {
+            assert!(validate_target(&config(url)).is_err(), "{url:?} accepted");
+        }
+        assert!(validate_target(&config("example.com/FUZZ")).unwrap_err().contains("http://"));
+    }
+}
+
 /// A request with FUZZ already substituted in every field that can carry it.
 pub struct BuiltRequest {
     pub url: String,
