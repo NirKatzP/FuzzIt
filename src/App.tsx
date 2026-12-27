@@ -39,6 +39,7 @@ const DEFAULT_FILTERS: FilterConfig = {
   exclude_size: [],
   exclude_words: [],
   exclude_lines: [],
+  hide_errors: false,
 };
 
 function clampInt(n: number, min: number, max: number, fallback: number): number {

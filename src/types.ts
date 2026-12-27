@@ -29,6 +29,8 @@ export interface FilterConfig {
   exclude_size: number[];
   exclude_words: number[];
   exclude_lines: number[];
+  /** Hide results that carry an error (timeout, refused connection, ...). */
+  hide_errors: boolean;
 }
 
 export interface FuzzResult {

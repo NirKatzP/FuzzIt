@@ -1,6 +1,30 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { FuzzResult } from "../types";
 import { StatusBadge } from "./StatusBadge";
+
+type SortKey = "status" | "word" | "size" | "words" | "lines" | "duration_ms";
+type Sort = { key: SortKey; dir: "asc" | "desc" } | null;
+
+const COLUMNS: { label: string; key: SortKey | null }[] = [
+  { label: "סטטוס", key: "status" },
+  { label: "נתיב", key: "word" },
+  { label: "גודל", key: "size" },
+  { label: "מילים", key: "words" },
+  { label: "שורות", key: "lines" },
+  { label: "זמן", key: "duration_ms" },
+  { label: "פרטים", key: null },
+];
+
+function compare(a: FuzzResult, b: FuzzResult, key: SortKey): number {
+  return key === "word" ? a.word.localeCompare(b.word) : a[key] - b[key];
+}
+
+// Each click on a header goes ascending, then descending, then back to
+// arrival order.
+function nextSort(sort: Sort, key: SortKey): Sort {
+  if (sort?.key !== key) return { key, dir: "asc" };
+  return sort.dir === "asc" ? { key, dir: "desc" } : null;
+}
 
 // Must match the row height in globals.css: only the rows on screen are in the
 // DOM, and the spacers that stand in for the rest are sized from this.
@@ -30,6 +54,15 @@ export function ResultsTable({
   const wrapRef = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
+  const [sort, setSort] = useState<Sort>(null);
+
+  // Re-sorted as each batch arrives (`count` changes), so new rows land in
+  // place. Array.sort is stable, so ties keep arrival order.
+  const rows = useMemo(() => {
+    if (!sort) return results;
+    const sign = sort.dir === "asc" ? 1 : -1;
+    return results.slice(0, count).sort((a, b) => sign * compare(a, b, sort.key));
+  }, [results, count, sort]);
 
   useEffect(() => {
     const wrap = wrapRef.current;
@@ -68,18 +101,33 @@ export function ResultsTable({
             </colgroup>
             <thead>
               <tr>
-                <th>סטטוס</th>
-                <th>נתיב</th>
-                <th>גודל</th>
-                <th>מילים</th>
-                <th>שורות</th>
-                <th>זמן</th>
-                <th>פרטים</th>
+                {COLUMNS.map(({ label, key }) => {
+                  if (!key) return <th key={label}>{label}</th>;
+                  const active = sort?.key === key ? sort.dir : null;
+                  return (
+                    <th
+                      key={label}
+                      aria-sort={active === "asc" ? "ascending" : active === "desc" ? "descending" : "none"}
+                    >
+                      <button
+                        type="button"
+                        className="results-table__sort"
+                        onClick={() => setSort(nextSort(sort, key))}
+                        title="לחיצה ממיינת: עולה, יורד, ואז חזרה לסדר ההגעה"
+                      >
+                        {label}
+                        <span className="results-table__sort-arrow" aria-hidden="true">
+                          {active === "asc" ? "▲" : active === "desc" ? "▼" : ""}
+                        </span>
+                      </button>
+                    </th>
+                  );
+                })}
               </tr>
             </thead>
             <tbody>
               <Spacer height={start * ROW_HEIGHT} />
-              {results.slice(start, end).map((r, i) => (
+              {rows.slice(start, end).map((r, i) => (
                 <tr key={start + i}>
                   <td>
                     <StatusBadge status={r.status} />

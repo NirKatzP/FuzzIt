@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, watch, Semaphore};
 
 use super::filters::FilterConfig;
-use super::request::{build_request, FuzzConfig};
+use super::request::{build_request, validate_target, FuzzConfig};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FuzzResult {
@@ -109,6 +109,8 @@ where
         })
         .build()
         .map_err(|e| format!("Failed to initialize HTTP client: {e}"))?;
+
+    validate_target(&config)?;
 
     let method = Method::from_bytes(config.method.as_bytes())
         .map_err(|_| format!("Invalid HTTP method: {}", config.method))?;

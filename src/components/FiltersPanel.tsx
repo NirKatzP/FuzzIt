@@ -41,6 +41,15 @@ export function FiltersPanel({
           placeholder="200, 301, 403"
         />
       </label>
+      <label className="field field--row">
+        <input
+          type="checkbox"
+          checked={filters.hide_errors}
+          disabled={disabled}
+          onChange={(e) => onChange({ ...filters, hide_errors: e.target.checked })}
+        />
+        <span>הסתר שגיאות (ERR)</span>
+      </label>
     </section>
   );
 }
