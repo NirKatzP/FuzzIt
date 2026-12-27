@@ -238,6 +238,41 @@ input[type="radio"] {
   border: 1px solid var(--border);
   border-radius: 8px;
 }
+.view-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--border);
+}
+.view-tab {
+  all: unset;
+  padding: 6px 14px 8px;
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+  font-size: 13px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.view-tab:hover {
+  color: var(--text-primary);
+}
+.view-tab[aria-selected="true"] {
+  color: var(--text-primary);
+  border-bottom-color: var(--accent);
+}
+.view-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.app-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.app-view[hidden] {
+  display: none;
+}
 .results-notice {
   margin-bottom: 8px;
   font-size: 12px;

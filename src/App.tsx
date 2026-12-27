@@ -8,6 +8,7 @@ import { WordlistPanel } from "./components/WordlistPanel";
 import { FiltersPanel } from "./components/FiltersPanel";
 import { ResultsTable } from "./components/ResultsTable";
 import { RunControls } from "./components/RunControls";
+import { HistoryPanel } from "./components/HistoryPanel";
 import {
   BODY_METHODS,
   type FilterConfig,
@@ -72,6 +73,7 @@ export default function App() {
   const [progress, setProgress] = useState<FuzzProgress | null>(null);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [view, setView] = useState<"scan" | "history">("scan");
 
   // Results stream in as batches. They're appended in place, since copying
   // the whole array per batch gets expensive on a long scan; `resultCount` is
@@ -159,8 +161,34 @@ export default function App() {
           <FiltersPanel filters={filters} onChange={setFilters} disabled={running} />
         </aside>
         <main className="app-main">
-          <RunControls running={running} progress={progress} error={error} onStart={handleStart} onStop={handleStop} />
-          <ResultsTable results={resultsRef.current} count={resultCount} totalMatches={progress?.matches ?? 0} />
+          <div className="view-tabs" role="tablist">
+            {(
+              [
+                ["scan", "סריקה"],
+                ["history", "היסטוריה"],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                className="view-tab"
+                aria-selected={view === id}
+                onClick={() => setView(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {/* Hidden rather than unmounted, so the results table keeps its
+              sort and scroll position while the history is open. */}
+          <div className="app-view" role="tabpanel" hidden={view !== "scan"}>
+            <RunControls running={running} progress={progress} error={error} onStart={handleStart} onStop={handleStop} />
+            <ResultsTable results={resultsRef.current} count={resultCount} totalMatches={progress?.matches ?? 0} />
+          </div>
+          <div className="app-view" role="tabpanel" hidden={view !== "history"}>
+            <HistoryPanel active={view === "history"} />
+          </div>
         </main>
       </div>
     </div>

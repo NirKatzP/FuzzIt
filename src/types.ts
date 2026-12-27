@@ -53,6 +53,13 @@ export interface FuzzProgress {
   rate_limited: number;
 }
 
+/** One started scan, as kept in the scan history. */
+export interface ScanRecord {
+  url: string;
+  /** Milliseconds since the Unix epoch. */
+  started_at: number;
+}
+
 // Matches the Rust enum's #[serde(tag = "kind", content = "value")] shape.
 export type WordlistSource =
   | { kind: "Bundled"; value: string }
