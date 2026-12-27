@@ -3,8 +3,10 @@ use tauri::{AppHandle, Emitter, State};
 use tokio::sync::Mutex;
 
 use crate::fuzzer::engine::{run_fuzz, FuzzHandle, FuzzProgress, FuzzResult};
+use crate::fuzzer::request::validate_target;
 use crate::fuzzer::wordlist::{self, BUNDLED_WORDLISTS};
 use crate::fuzzer::{FilterConfig, FuzzConfig};
+use crate::history::{ScanHistory, ScanRecord};
 
 /// Holds the handle of whichever run is currently active (or `None`), so
 /// `stop_fuzz` has something to cancel. A `Mutex<Option<..>>` managed by
@@ -39,6 +41,7 @@ pub fn list_bundled_wordlists() -> Vec<(String, String)> {
 pub async fn start_fuzz(
     app: AppHandle,
     active: State<'_, ActiveRun>,
+    history: State<'_, ScanHistory>,
     args: StartFuzzArgs,
 ) -> Result<(), String> {
     let words = match args.wordlist_source {
@@ -51,6 +54,14 @@ pub async fn start_fuzz(
 
     if words.is_empty() {
         return Err("The wordlist is empty.".into());
+    }
+    // Checked here too (run_fuzz checks again) so that only scans that
+    // actually start end up in the history.
+    validate_target(&args.config)?;
+
+    // A history that can't be written shouldn't stop the scan itself.
+    if let Err(e) = history.record(args.config.url.trim()) {
+        eprintln!("Scan history not updated: {e}");
     }
 
     let handle = FuzzHandle::new();
@@ -92,6 +103,11 @@ pub async fn start_fuzz(
     let _ = app.emit("fuzz://complete", ());
 
     run_outcome
+}
+
+#[tauri::command]
+pub fn list_scan_history(history: State<'_, ScanHistory>) -> Result<Vec<ScanRecord>, String> {
+    history.list()
 }
 
 #[tauri::command]
