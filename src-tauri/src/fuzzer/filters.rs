@@ -13,6 +13,10 @@ pub struct FilterConfig {
     /// Hide results that carry an error (timeout, refused connection, ...).
     #[serde(default)]
     pub hide_errors: bool,
+    /// Probe a few random paths first and hide responses that look like
+    /// theirs (see `calibration`).
+    #[serde(default)]
+    pub auto_calibrate: bool,
 }
 
 impl FilterConfig {
@@ -57,6 +61,7 @@ mod tests {
             words: 0,
             lines: 0,
             duration_ms: 0,
+            location: None,
             error: error.map(Into::into),
         }
     }

@@ -139,8 +139,15 @@ export function ResultsTable({
                   <td className="mono">{r.words.toLocaleString()}</td>
                   <td className="mono">{r.lines.toLocaleString()}</td>
                   <td className="mono">{r.duration_ms}ms</td>
-                  <td title={r.error ? `${r.url}\n${r.error}` : r.url}>
-                    {r.error && <span className="result-details__error">{r.error}</span>}
+                  <td
+                    className={r.location && !r.error ? "mono" : undefined}
+                    title={[r.url, r.location && `→ ${r.location}`, r.error].filter(Boolean).join("\n")}
+                  >
+                    {r.error ? (
+                      <span className="result-details__error">{r.error}</span>
+                    ) : (
+                      r.location && <span className="result-details__location">→ {r.location}</span>
+                    )}
                   </td>
                 </tr>
               ))}

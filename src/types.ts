@@ -31,6 +31,8 @@ export interface FilterConfig {
   exclude_lines: number[];
   /** Hide results that carry an error (timeout, refused connection, ...). */
   hide_errors: boolean;
+  /** Probe random paths first and hide responses that look like theirs. */
+  auto_calibrate: boolean;
 }
 
 export interface FuzzResult {
@@ -41,6 +43,8 @@ export interface FuzzResult {
   words: number;
   lines: number;
   duration_ms: number;
+  /** The Location header, where a redirect points. */
+  location: string | null;
   error: string | null;
 }
 
@@ -51,6 +55,10 @@ export interface FuzzProgress {
   rps: number;
   /** Responses with status 429 (Too Many Requests), counted before filtering. */
   rate_limited: number;
+  /** What auto-calibration hides, or why it couldn't; null when it's off. */
+  calibration: string | null;
+  /** Results hidden by auto-calibration. */
+  calibration_hidden: number;
 }
 
 /** One started scan, as kept in the scan history. */

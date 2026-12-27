@@ -27,8 +27,17 @@ export function RunControls({
         <div className="run-progress__stats mono">
           {progress
             ? `${progress.done}/${progress.total} · ${progress.matches} תוצאות · ${progress.rps.toFixed(1)} req/s`
-            : "ממתין להפעלה"}
+            : running
+              ? "מתחיל..."
+              : "ממתין להפעלה"}
         </div>
+        {progress?.calibration && (
+          <div className="run-progress__note" role="status" dir="rtl">
+            {progress.calibration}
+            {progress.calibration_hidden > 0 &&
+              ` (${progress.calibration_hidden.toLocaleString()} הוסתרו)`}
+          </div>
+        )}
         {progress && progress.rate_limited > 0 && (
           <div className="run-progress__error" role="status" dir="rtl">
             {progress.rate_limited.toLocaleString()} תגובות 429 (יותר מדי בקשות). כדאי להוריד את הקצב.

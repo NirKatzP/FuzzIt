@@ -50,6 +50,18 @@ export function FiltersPanel({
         />
         <span>הסתר שגיאות (ERR)</span>
       </label>
+      <label
+        className="field field--row"
+        title="לפני הסריקה נשלחות 3 בקשות לנתיבים אקראיים שלא קיימים. תשובות שנראות כמוהן (אותו סטטוס, אותה הפניה ואותו גודל) מוסתרות."
+      >
+        <input
+          type="checkbox"
+          checked={filters.auto_calibrate}
+          disabled={disabled}
+          onChange={(e) => onChange({ ...filters, auto_calibrate: e.target.checked })}
+        />
+        <span>כיול אוטומטי (הסתר תשובות כמו לנתיב שלא קיים)</span>
+      </label>
     </section>
   );
 }

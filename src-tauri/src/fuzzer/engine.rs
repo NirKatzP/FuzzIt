@@ -5,6 +5,7 @@ use reqwest::{Client, Method};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, watch, Semaphore};
 
+use super::calibration::{probe_words, Calibration};
 use super::filters::FilterConfig;
 use super::request::{build_request, validate_target, FuzzConfig};
 
@@ -17,6 +18,9 @@ pub struct FuzzResult {
     pub words: u64,
     pub lines: u64,
     pub duration_ms: u64,
+    /// The response's Location header, where a redirect points.
+    #[serde(default)]
+    pub location: Option<String>,
     pub error: Option<String>,
 }
 
@@ -29,6 +33,11 @@ pub struct FuzzProgress {
     /// Responses with status 429, filtered or not: the target asking the
     /// scan to slow down.
     pub rate_limited: usize,
+    /// What auto-calibration decided to hide, or why it couldn't; None when
+    /// it's off.
+    pub calibration: Option<String>,
+    /// Results hidden by auto-calibration (and not counted in `matches`).
+    pub calibration_hidden: usize,
 }
 
 /// How often buffered results and progress are handed to the callbacks. Each
@@ -119,6 +128,46 @@ where
     let semaphore = Arc::new(Semaphore::new(config.concurrency.max(1)));
     let (tx, mut rx) = mpsc::channel::<FuzzResult>(256);
 
+    // Pacing covers the calibration probes too: they count against the
+    // target's limit like any other request.
+    let spacing = (config.rate_per_minute > 0).then(|| Duration::from_secs(60) / config.rate_per_minute);
+    let mut next_send = Instant::now();
+
+    // Probes go one at a time, before the scan, so the baseline is known
+    // before the first result needs judging.
+    let calibration = if filters.auto_calibrate {
+        let mut probes = Vec::new();
+        for word in probe_words() {
+            if let Some(spacing) = spacing {
+                if !wait_until(next_send, &handle).await {
+                    return Ok(());
+                }
+                next_send = Instant::now() + spacing;
+            }
+            tokio::select! {
+                result = send_one(&client, method.clone(), &config, &word) => probes.push(result),
+                _ = handle.cancelled() => return Ok(()),
+            }
+        }
+        Some(Calibration::from_probes(&probes))
+    } else {
+        None
+    };
+    let baseline = calibration.as_ref().and_then(|c| c.baseline().cloned());
+    let calibration_text = calibration.as_ref().map(Calibration::describe);
+    if calibration_text.is_some() {
+        // Shown at once, before any result arrives.
+        on_progress(FuzzProgress {
+            done: 0,
+            total,
+            matches: 0,
+            rps: 0.0,
+            rate_limited: 0,
+            calibration: calibration_text.clone(),
+            calibration_hidden: 0,
+        });
+    }
+
     let client = Arc::new(client);
     let config = Arc::new(config);
     let start = Instant::now();
@@ -137,9 +186,7 @@ where
         async move {
             // Pacing lives here, in the one place requests are started, so it
             // holds for the run as a whole rather than per concurrent slot.
-            let spacing = (config.rate_per_minute > 0)
-                .then(|| Duration::from_secs(60) / config.rate_per_minute);
-            let mut next_send = Instant::now();
+            let mut next_send = next_send;
             for word in wordlist.into_iter() {
                 if handle.is_cancelled() {
                     break;
@@ -194,9 +241,10 @@ where
     let mut done = 0usize;
     let mut matches = 0usize;
     let mut rate_limited = 0usize;
+    let mut calibration_hidden = 0usize;
     let mut pending = Vec::new();
     let mut reported_done = 0usize;
-    let mut flush = |pending: &mut Vec<FuzzResult>, done: usize, matches: usize, rate_limited: usize| {
+    let mut flush = |pending: &mut Vec<FuzzResult>, done: usize, matches: usize, rate_limited: usize, hidden: usize| {
         if !pending.is_empty() {
             on_results(std::mem::take(pending));
         }
@@ -209,6 +257,8 @@ where
                 matches,
                 rps: done as f64 / elapsed,
                 rate_limited,
+                calibration: calibration_text.clone(),
+                calibration_hidden: hidden,
             });
         }
     };
@@ -225,16 +275,20 @@ where
                         rate_limited += 1;
                     }
                     if filters.matches(&result) {
-                        matches += 1;
-                        pending.push(result);
+                        if baseline.as_ref().is_some_and(|b| b.matches(&result)) {
+                            calibration_hidden += 1;
+                        } else {
+                            matches += 1;
+                            pending.push(result);
+                        }
                     }
                 }
                 None => break,
             },
-            _ = ticker.tick() => flush(&mut pending, done, matches, rate_limited),
+            _ = ticker.tick() => flush(&mut pending, done, matches, rate_limited, calibration_hidden),
         }
     }
-    flush(&mut pending, done, matches, rate_limited);
+    flush(&mut pending, done, matches, rate_limited, calibration_hidden);
 
     Ok(())
 }
@@ -257,6 +311,10 @@ async fn send_one(client: &Client, method: Method, config: &FuzzConfig, word: &s
     match req.send().await {
         Ok(mut resp) => {
             let status = resp.status().as_u16();
+            let location = resp
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned());
             // Streamed chunk by chunk rather than `bytes()`: a hostile
             // server can send an endless body, and buffering it whole
             // would exhaust memory. Only the counters are kept, so the
@@ -283,6 +341,7 @@ async fn send_one(client: &Client, method: Method, config: &FuzzConfig, word: &s
                 words: stats.words,
                 lines: stats.lines(),
                 duration_ms: req_start.elapsed().as_millis() as u64,
+                location,
                 error,
             }
         }
@@ -294,6 +353,7 @@ async fn send_one(client: &Client, method: Method, config: &FuzzConfig, word: &s
             words: 0,
             lines: 0,
             duration_ms: req_start.elapsed().as_millis() as u64,
+            location: None,
             error: Some(describe_error(&e, config.timeout_ms)),
         },
     }
@@ -618,6 +678,79 @@ mod tests {
 
         let last = progress.last().unwrap();
         assert_eq!((last.done, last.rate_limited), (3, 2));
+    }
+
+    /// Like a site behind a login: every path redirects to /login, except
+    /// "backup", a directory, which redirects to "backup/".
+    fn spawn_login_redirect_server() -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut buf = [0u8; 1024];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let request = String::from_utf8_lossy(&buf[..n]);
+                let location = if request.starts_with("GET /backup ") { "/backup/" } else { "/login" };
+                let _ = stream.write_all(
+                    format!("HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                        .as_bytes(),
+                );
+            }
+        });
+        format!("http://{addr}")
+    }
+
+    async fn scan_words(url: &str, words: &[&str], auto_calibrate: bool) -> (Vec<String>, FuzzProgress) {
+        let config = serde_json::from_value(serde_json::json!({
+            "url": format!("{url}/FUZZ"), "method": "GET", "headers": {}, "body": null,
+            "concurrency": 5, "timeout_ms": 5000, "follow_redirects": false, "delay_ms": 0,
+        }))
+        .unwrap();
+        let filters = serde_json::from_value(serde_json::json!({
+            "exclude_status": [], "include_status": [], "exclude_size": [],
+            "exclude_words": [], "exclude_lines": [], "auto_calibrate": auto_calibrate,
+        }))
+        .unwrap();
+        let found = Arc::new(Mutex::new(Vec::new()));
+        let progress = Arc::new(Mutex::new(Vec::new()));
+        run_fuzz(
+            config,
+            filters,
+            words.iter().map(|w| w.to_string()).collect(),
+            FuzzHandle::new(),
+            {
+                let found = found.clone();
+                move |results: Vec<super::FuzzResult>| {
+                    found.lock().unwrap().extend(results.into_iter().map(|r| r.word))
+                }
+            },
+            {
+                let progress = progress.clone();
+                move |p| progress.lock().unwrap().push(p)
+            },
+        )
+        .await
+        .unwrap();
+        let mut found = found.lock().unwrap().clone();
+        found.sort();
+        let last = progress.lock().unwrap().last().unwrap().clone();
+        (found, last)
+    }
+
+    #[tokio::test]
+    async fn auto_calibration_hides_the_catch_all_redirect() {
+        let url = spawn_login_redirect_server();
+        let words = ["admin", "backup", "log", "nothere"];
+
+        let (found, progress) = scan_words(&url, &words, false).await;
+        assert_eq!(found, ["admin", "backup", "log", "nothere"]);
+        assert_eq!(progress.calibration, None);
+
+        let (found, progress) = scan_words(&url, &words, true).await;
+        assert_eq!(found, ["backup"]);
+        assert_eq!((progress.done, progress.matches, progress.calibration_hidden), (4, 1, 3));
+        assert!(progress.calibration.unwrap().contains("/login"));
     }
 
     #[tokio::test]

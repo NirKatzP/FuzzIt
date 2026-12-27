@@ -40,10 +40,20 @@ pub fn validate_target(config: &FuzzConfig) -> Result<(), String> {
         return Err(needs_scheme());
     }
     match reqwest::Url::parse(&url.replace(FUZZ_KEYWORD, "fuzzit")) {
-        Ok(parsed) if matches!(parsed.scheme(), "http" | "https") && parsed.has_host() => Ok(()),
-        Ok(_) => Err(needs_scheme()),
-        Err(e) => Err(format!("כתובת היעד לא תקינה ({e}).")),
+        Ok(parsed) if matches!(parsed.scheme(), "http" | "https") && parsed.has_host() => {}
+        Ok(_) => return Err(needs_scheme()),
+        Err(e) => return Err(format!("כתובת היעד לא תקינה ({e}).")),
     }
+    // Without FUZZ anywhere, every request in the run would be the same one.
+    let in_headers = config.headers.values().any(|v| v.contains(FUZZ_KEYWORD));
+    let in_body = config.body.as_deref().is_some_and(|b| b.contains(FUZZ_KEYWORD));
+    if !url.contains(FUZZ_KEYWORD) && !in_headers && !in_body {
+        return Err(format!(
+            "המילה FUZZ לא מופיעה בכתובת, ב-headers או בגוף הבקשה, ולכן כל הבקשות יהיו זהות. \
+             יש לכתוב FUZZ במקום שבו תיכנס כל מילה מהרשימה. לדוגמה: {EXAMPLE}"
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -76,6 +86,22 @@ mod tests {
             assert!(validate_target(&config(url)).is_err(), "{url:?} accepted");
         }
         assert!(validate_target(&config("example.com/FUZZ")).unwrap_err().contains("http://"));
+    }
+
+    #[test]
+    fn requires_fuzz_somewhere_in_the_request() {
+        let err = validate_target(&config("https://example.com")).unwrap_err();
+        assert!(err.contains("FUZZ"), "{err}");
+        // Lower case is not the keyword.
+        assert!(validate_target(&config("https://example.com/fuzz")).is_err());
+
+        let mut in_header = config("https://example.com/");
+        in_header.headers.insert("Host".into(), "FUZZ.example.com".into());
+        assert_eq!(validate_target(&in_header), Ok(()));
+
+        let mut in_body = config("https://example.com/login");
+        in_body.body = Some("user=admin&pass=FUZZ".into());
+        assert_eq!(validate_target(&in_body), Ok(()));
     }
 }
 

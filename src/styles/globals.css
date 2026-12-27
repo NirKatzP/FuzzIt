@@ -231,6 +231,11 @@ input[type="radio"] {
   font-size: 12px;
   color: var(--status-server);
 }
+.run-progress__note {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
 
 .results-table-wrap {
   flex: 1;
@@ -333,6 +338,9 @@ input[type="radio"] {
 }
 .result-details__error {
   color: var(--status-server);
+}
+.result-details__location {
+  color: var(--text-secondary);
 }
 .results-table tbody tr:hover {
   background: var(--bg-surface);
